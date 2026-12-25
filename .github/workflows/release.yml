@@ -1,0 +1,135 @@
+# Release pipeline. Push a tag like v0.1.0 and this:
+#   1. builds the desktop packages on real Windows, macOS and Linux runners,
+#   2. builds the web (WebAssembly) version,
+#   3. creates one GitHub Release for the tag with every package attached,
+#   4. deploys the web version to the repo's GitHub Pages site.
+# One-time setup in the GitHub repo:
+#   - Settings > Pages > Build and deployment > Source: "GitHub Actions".
+#   - Settings > Environments > github-pages > Deployment branches and tags:
+#     add a tag rule "v*" (by default only the main branch may deploy, so tags are refused).
+#
+# The tag must match the version in Cargo.toml (v0.1.0 for version = "0.1.0").
+#
+# Running it by hand from the Actions tab builds everything and keeps the archives as
+# workflow artifacts, without making a release or touching the website.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches Cargo.toml version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "${{ github.ref_name }}" != "v$version" ]; then
+            echo "::error::Tag ${{ github.ref_name }} does not match Cargo.toml version $version (expected v$version)"
+            exit 1
+          fi
+
+  desktop:
+    needs: check-version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest,    target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: windows-latest,   target: x86_64-pc-windows-msvc }
+          - { os: macos-latest,     target: aarch64-apple-darwin }
+          - { os: macos-latest,     target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo test --release
+        if: matrix.target != 'x86_64-apple-darwin'
+      - run: cargo build --release --target ${{ matrix.target }}
+      - name: Package
+        run: |
+          version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
+          pkg="allergen-check-$version-${{ matrix.target }}"
+          mkdir -p "dist/$pkg/data"
+          cp data/terms.csv data/primary.csv "dist/$pkg/data/"
+          cp packaging/README.txt "dist/$pkg/"
+          cd dist
+          case "${{ matrix.target }}" in
+            *windows*)
+              cp "../target/${{ matrix.target }}/release/allergen-check.exe" "$pkg/"
+              sed -i 's/$/\r/' "$pkg/README.txt"
+              7z a -tzip "$pkg.zip" "$pkg" >/dev/null ;;
+            *apple*)
+              cp "../target/${{ matrix.target }}/release/allergen-check" "$pkg/"
+              zip -qry "$pkg.zip" "$pkg" ;;
+            *)
+              cp "../target/${{ matrix.target }}/release/allergen-check" "$pkg/"
+              tar -czf "$pkg.tar.gz" "$pkg" ;;
+          esac
+          rm -rf "$pkg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.target }}
+          path: dist/allergen-check-*
+
+  web:
+    needs: check-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/build-web.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-web
+          path: dist/allergen-check-*-web.zip
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/web
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [desktop, web]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: dist
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l dist
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "Allergen Check $TAG" --generate-notes --verify-tag
+
+  pages:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [web, release]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Allergen Check</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --border: #e2e1dc;
+    --flag: #b3261e; --flag-bg: #fbe9e7; --ok: #2e6b3a; --ok-bg: #e6f2e8; --accent: #2f5d8a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #1f1f1d; --text: #ecebe6; --muted: #9c9b95; --border: #33332f;
+      --flag: #ff8a80; --flag-bg: #3a1f1d; --ok: #8fd19e; --ok-bg: #1c2f20; --accent: #8db7e0;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 20px; }
+  textarea { width: 100%; min-height: 180px; resize: vertical; padding: 12px; border-radius: 8px;
+             border: 1px solid var(--border); background: var(--bg); color: var(--text);
+             font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+  button { font: inherit; padding: 8px 18px; border-radius: 8px; border: 1px solid var(--border);
+           background: var(--panel); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--panel); border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .tile { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .tile .label { color: var(--muted); font-size: 13px; }
+  .tile .value { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .tile.flag .value { color: var(--flag); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: 13px; color: var(--muted); font-weight: 600; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.zero td { color: var(--muted); }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; letter-spacing: .03em; }
+  .badge.FLAG { color: var(--flag); background: var(--flag-bg); }
+  .badge.OK { color: var(--ok); background: var(--ok-bg); }
+  .terms { color: var(--muted); font-size: 13px; }
+  .notes { font-size: 13px; }
+  .match + .match { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border); }
+  .head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .head h2 { margin: 0; }
+  label { color: var(--muted); font-size: 14px; user-select: none; }
+  .error { color: var(--flag); }
+  details summary { cursor: pointer; font-weight: 600; }
+  details ul { columns: 2 260px; margin: 12px 0 0; padding-left: 18px; font-size: 13px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Allergen Check</h1>
+  <p class="sub">Paste an ingredient list to check it against the known allergen terms.</p>
+
+  <section class="panel">
+    <label for="input" style="display:block;margin-bottom:8px;color:var(--text);font-weight:600">Ingredient list</label>
+    <textarea id="input" spellcheck="false" placeholder="Water; Ethyl Acrylate; Geraniol&#10;Oxybenzone&#10;Glycerin"></textarea>
+    <p class="hint">Put each ingredient on its own line or separate them with semicolons (<code>;</code>). Commas are treated as part of the name, because many chemical names contain them.</p>
+    <div class="row">
+      <button id="analyze" class="primary">Analyze</button>
+      <button id="clear">Clear</button>
+      <span class="hint" style="margin:0">Ctrl+Enter to analyze</span>
+      <span id="error" class="error"></span>
+    </div>
+  </section>
+
+  <div id="results" class="hidden">
+    <div class="tiles">
+      <div class="tile"><div class="label">Ingredients checked</div><div class="value" id="t-total"></div></div>
+      <div class="tile flag"><div class="label">Flagged ingredients</div><div class="value" id="t-flagged"></div></div>
+      <div class="tile"><div class="label">Flag rate</div><div class="value" id="t-rate"></div></div>
+      <div class="tile flag"><div class="label">Allergen types found</div><div class="value" id="t-types"></div></div>
+    </div>
+
+    <section class="panel">
+      <h2>Flags by allergen type</h2>
+      <table>
+        <thead><tr><th>Primary allergen</th><th>Why it's flagged</th><th class="num">Ingredients</th></tr></thead>
+        <tbody id="by-allergen"></tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <div class="head">
+        <h2>Ingredients</h2>
+        <label><input type="checkbox" id="flagged-only"> Show flagged only</label>
+      </div>
+      <table>
+        <thead><tr><th>#</th><th>Ingredient</th><th>Status</th><th>Allergen and matched terms</th><th>Why it's flagged</th></tr></thead>
+        <tbody id="ingredients"></tbody>
+      </table>
+    </section>
+  </div>
+
+  <section class="panel">
+    <details id="reference">
+      <summary>Known allergen terms</summary>
+      <div id="ref-body"></div>
+    </details>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...children) => {
+  const n = Object.assign(document.createElement(tag), props);
+  n.append(...children);
+  return n;
+};
+let lastReport = null;
+
+// The same page runs two ways, with the same Rust matching code:
+// - served by the desktop app, it calls the app's /api endpoints;
+// - as a static web page, it loads allergen_check.wasm and runs entirely in the browser,
+//   with the allergen list from data/terms.csv and data/primary.csv next to the page
+//   (or the list built into the module, if those files are missing).
+const engine = (async () => {
+  try {
+    const res = await fetch("api/allergens");
+    if (res.ok && (res.headers.get("Content-Type") || "").includes("application/json")) {
+      const db = await res.json();
+      return {
+        offline: false,
+        allergens: async () => db,
+        analyze: async (text) => {
+          const r = await fetch("api/analyze", { method: "POST", body: text,
+            headers: { "Content-Type": "text/plain; charset=utf-8" } });
+          if (!r.ok) throw new Error(await r.text());
+          return r.json();
+        },
+      };
+    }
+  } catch { /* not served by the desktop app */ }
+  return wasmEngine();
+})();
+
+async function wasmEngine() {
+  const { instance } = await WebAssembly.instantiateStreaming(fetch("allergen_check.wasm"));
+  const w = instance.exports;
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const put = (str) => {
+    const bytes = enc.encode(str);
+    const ptr = w.alloc(bytes.length);
+    new Uint8Array(w.memory.buffer, ptr, bytes.length).set(bytes);
+    return [ptr, bytes.length];
+  };
+  const out = () => dec.decode(new Uint8Array(w.memory.buffer, w.out_ptr(), w.out_len()));
+  const call = (status) => { const text = out(); if (status !== 0) throw new Error(text); return text; };
+
+  let note = "";
+  try {
+    const get = async (f) => { const r = await fetch("data/" + f, { cache: "no-cache" });
+      if (!r.ok) throw new Error(f + ": " + r.status); return r.text(); };
+    const [terms, primary] = await Promise.all([get("terms.csv"), get("primary.csv")]);
+    call(w.load_csv(...put(terms), ...put(primary)));
+  } catch (e) {
+    call(w.load_builtin());
+    note = "Couldn't load the allergen data files (" + e.message + "); using the built-in list.";
+  }
+  const db = JSON.parse(call(w.allergens()));
+  return {
+    offline: true, note,
+    allergens: async () => db,
+    analyze: async (text) => JSON.parse(call(w.analyze(...put(text)))),
+  };
+}
+
+async function analyze() {
+  const text = $("input").value;
+  $("error").textContent = "";
+  $("analyze").disabled = true;
+  try {
+    lastReport = await (await engine).analyze(text);
+    render();
+  } catch (e) {
+    const hint = (await engine.catch(() => null))?.offline === false ? " (is the app still running?)" : "";
+    $("error").textContent = "Analysis failed: " + e.message + hint;
+  } finally {
+    $("analyze").disabled = false;
+  }
+}
+
+function render() {
+  const r = lastReport;
+  if (!r) return;
+  const s = r.summary;
+  if (s.total === 0) {
+    $("results").classList.add("hidden");
+    $("error").textContent = "No ingredients found. Paste a list first.";
+    return;
+  }
+  $("results").classList.remove("hidden");
+  $("t-total").textContent = s.total;
+  $("t-flagged").textContent = s.flagged;
+  $("t-rate").textContent = (s.flag_rate * 100).toFixed(1) + "%";
+  $("t-types").textContent = s.allergen_types;
+
+  $("by-allergen").replaceChildren(...s.by_allergen.map(a =>
+    el("tr", { className: a.count ? "" : "zero" },
+      el("td", {}, a.primary),
+      el("td", { className: "notes" }, a.notes),
+      el("td", { className: "num" }, String(a.count)))));
+
+  const flaggedOnly = $("flagged-only").checked;
+  const rows = [];
+  r.ingredients.forEach((ing, i) => {
+    if (flaggedOnly && ing.status !== "FLAG") return;
+    rows.push(el("tr", {},
+      el("td", { className: "num" }, String(i + 1)),
+      el("td", {}, ing.ingredient),
+      el("td", {}, el("span", { className: "badge " + ing.status }, ing.status)),
+      el("td", {}, ...ing.matches.map(m => el("div", { className: "match" },
+        el("div", {}, m.primary),
+        el("div", { className: "terms" }, "matched: " + m.terms.join(", "))))),
+      el("td", { className: "notes" }, ...ing.matches.map(m =>
+        el("div", { className: "match" }, m.notes)))));
+  });
+  if (rows.length === 0) {
+    rows.push(el("tr", {}, el("td", { colSpan: 5, className: "terms" }, "No flagged ingredients.")));
+  }
+  $("ingredients").replaceChildren(...rows);
+}
+
+async function loadReference() {
+  try {
+    const db = await (await engine).allergens();
+    const groups = db.primaries.map(p => el("div", {},
+      el("h2", { style: "margin-top:16px" }, p.name),
+      el("p", { className: "notes", style: "margin:0" }, p.notes),
+      el("ul", {}, ...db.terms.filter(t => t.primary === p.name).map(t => el("li", {}, t.term)))));
+    $("ref-body").replaceChildren(...groups);
+  } catch { /* reference list is optional */ }
+}
+
+$("analyze").addEventListener("click", analyze);
+$("clear").addEventListener("click", () => {
+  $("input").value = ""; lastReport = null; $("error").textContent = "";
+  $("results").classList.add("hidden"); $("input").focus();
+});
+$("flagged-only").addEventListener("change", render);
+$("input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); analyze(); }
+});
+$("reference").addEventListener("toggle", function once() {
+  loadReference(); $("reference").removeEventListener("toggle", once);
+});
+engine.then(
+  (e) => { if (e.note) document.querySelector(".sub").append(el("div", { className: "error" }, e.note)); },
+  (e) => { $("error").textContent = "Couldn't start the allergen checker: " + e.message; $("analyze").disabled = true; });
+$("input").focus();
+</script>
+</body>
+</html>
